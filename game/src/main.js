@@ -1,7 +1,9 @@
-// EMBERLINE — main loop and sortie engine. Twelve sorties over the Caldera
-// Chain: ring runs, supply-pod airdrops, winch rescues, crosswind strips, ash
-// threading, a timed medevac, photo passes, divert-or-push fronts, and the
-// final evacuation. This file owns state; the modules own their crafts.
+// EMBERLINE — main loop and sortie engine. Eighteen sorties over the Caldera
+// Chain plus Endless Eruption, Time Trial and Free Flight modes, three
+// difficulties, 108 plume gates, 28 thermal columns, Captain Vessa the rival
+// ash-runner, and Caldera Memory: every mountain remembers your thermal and
+// route habits, thickens its ash when you repeat them, and pays fresh-sky
+// marks when you vary the line. This file owns state; modules own crafts.
 
 import { VIEW_W, VIEW_H, PALETTE, SCORE, clamp, wrapAngle } from './config.js';
 import { InputControls, Buttons } from './input-controls.js';
@@ -10,13 +12,16 @@ import { SORTIES, sortieByIndex, planFuel } from './missions-season.js';
 import { freshCareer, combineEffects, buyRefit, awardFeats } from './refits-hangar.js';
 import { freshDamage, gradeLanding, landingDamage, damageSurface, repairAll, repairBill, isClean } from './damage-surfaces.js';
 import { freshPlane, placeAirborne, stepFlight, tryLiftOff, settleOnGround } from './flight-model.js';
-import { fieldById, terrainHeight, stripAt, fieldElevation, nearestField } from './terrain-volcano.js';
+import { fieldById, terrainHeight, stripAt, fieldElevation, nearestField, PLUME_GATES } from './terrain-volcano.js';
+import { CalderaMemory } from './caldera-memory.js';
+import { MODES, DIFFICULTIES, modeById, difficultyById, applyDifficulty, sortieForMode, RivalAshRunner } from './game-modes.js';
 import {
   buildTerrainGrid, makeCamera, drawSky, drawTerrain, drawAshPlumes, drawStrips,
   drawVillages, drawRing, drawGroundTarget, drawEruptionFront, drawMarkerLabel, project, gridHeight,
+  drawLavaRivers, drawPlumeGates, drawThermalColumns, drawAshDrift,
 } from './render-terrain.js';
-import { drawChaseAircraft, drawCockpitFrame, drawAshStreaks } from './render-aircraft.js';
-import { drawTopHud, drawGaugePanel, drawMinimap, drawDamageDiagram, drawWarnings, drawObjectiveArrow } from './hud-gauges.js';
+import { drawChaseAircraft, drawCockpitFrame, drawAshStreaks, drawRivalAircraft } from './render-aircraft.js';
+import { drawTopHud, drawGaugePanel, drawMinimap, drawDamageDiagram, drawWarnings, drawObjectiveArrow, drawCalderaMemoryHud, drawModeRibbon } from './hud-gauges.js';
 import { drawSeasonMap, drawBriefing, drawHangar, drawFeats, drawDebrief, drawHelp, drawPause } from './screens-season.js';
 import { FlightRecorder, scoreSortie, debriefLines } from './debrief-recorder.js';
 
@@ -63,7 +68,17 @@ const state = {
   demo: null,
   stallHornTimer: 0,
   crosswindAtLanding: 0,
+  mode: 'season', // season | endless | time-trial | free-flight
+  difficulty: 'ash-runner', // calm | ash-runner | caldera-wrath
+  endlessWave: 1,
+  previewSortie: null,
+  weather: null, // sortie weather after difficulty scaling
+  memory: null, // CalderaMemory, restored from the career log below
+  rival: new RivalAshRunner(),
+  gatesThisSortie: new Set(),
+  gateMarks: 0,
 };
+state.memory = new CalderaMemory(state.career.calderaMemory);
 state.effects = combineEffects(state.career.refitsOwned);
 state.selectedSortie = Math.min(state.career.unlockedSortie, SORTIES.length - 1);
 
@@ -99,8 +114,16 @@ function fuelForChoice(sortie) {
 }
 
 function launchSortie(index) {
-  state.sortie = sortieByIndex(index);
+  state.sortie = state.mode === 'season'
+    ? sortieByIndex(index)
+    : sortieForMode(state.mode, state.endlessWave);
+  state.previewSortie = state.sortie;
   state.selectedSortie = index;
+  state.weather = applyDifficulty(state.sortie.weather, difficultyById(state.difficulty));
+  state.memory.beginSortie();
+  state.rival = new RivalAshRunner();
+  state.gatesThisSortie = new Set();
+  state.gateMarks = 0;
   state.effects = combineEffects(state.career.refitsOwned);
   const field = fieldById(state.sortie.startField);
   state.plane = freshPlane(field, fuelForChoice(state.sortie));
@@ -123,7 +146,7 @@ function launchSortie(index) {
   state.recorder.reset();
   state.screen = 'flight';
   state.career.sortiesFlown += 1;
-  say(state.sortie.title + ' — full throttle, rotate at 70 kt', '#ffd23e', 4.5);
+  say(state.sortie.title + ' · ' + difficultyById(state.difficulty).name + ' — full throttle, rotate at 70 kt', '#ffd23e', 4.5);
   audio.ensure();
 }
 
@@ -165,6 +188,9 @@ function finishSortie(landedHome) {
     diverted: state.diverted,
     pushed: state.pushed,
     timed: sortie.timed,
+    freshSkyMarks: 0, // fresh-sky marks are paid live, in flight
+    gateMarks: state.gateMarks,
+    scoreMul: difficultyById(state.difficulty).scoreMul,
   });
   const career = state.career;
   career.marks += result.marks;
@@ -175,13 +201,26 @@ function finishSortie(landedHome) {
   if (state.pushed) career.pushThroughs += 1;
   if (state.diverted) career.diverts += 1;
   if (state.crosswindAtLanding > 10) career.crosswindLandings += 1;
-  career.duskLandings += 1;
+  if ((sortie.light || 'dusk') === 'dawn') career.dawnLandings = (career.dawnLandings || 0) + 1;
+  else career.duskLandings += 1;
+  if (state.difficulty === 'caldera-wrath') career.wrathSorties = (career.wrathSorties || 0) + 1;
   const completed = landedHome && state.objectivesDone >= sortie.objectives.length - 0 && result.completion > 0.55;
-  if (completed) {
+  if (completed && state.mode === 'season') {
     career.sortiesDone = Math.max(career.sortiesDone, state.selectedSortie + 1);
     career.unlockedSortie = Math.min(SORTIES.length - 1, Math.max(career.unlockedSortie, state.selectedSortie + 1));
     career.bestGrades[sortie.id] = state.landing ? state.landing.word : 'DONE';
   }
+  if (completed && state.mode === 'endless') {
+    career.endlessBestWave = Math.max(career.endlessBestWave || 0, state.endlessWave);
+    state.endlessWave += 1;
+  }
+  if (completed && state.mode === 'time-trial') {
+    career.timeTrialsDone = (career.timeTrialsDone || 0) + 1;
+    career.bestTrialSeconds = Math.min(career.bestTrialSeconds || 9999, Math.round(state.elapsed));
+  }
+  if (state.mode === 'free-flight') career.freeFlightSeconds = (career.freeFlightSeconds || 0) + state.elapsed;
+  career.thermalVolcanoes = state.memory.ledger().filter((r) => r.thermalUses > 0).length;
+  career.calderaMemory = state.memory.serialize();
   const newFeats = awardFeats(career);
   saveCareer();
   state.debrief = {
@@ -190,7 +229,12 @@ function finishSortie(landedHome) {
     landing: state.landing,
     recorder: state.recorder,
     newFeats,
-    lines: debriefLines(sortie, result, state.landing, state.damage, state.recorder, state.elapsed, state.plane.fuel),
+    lines: [
+      ...debriefLines(sortie, result, state.landing, state.damage, state.recorder, state.elapsed, state.plane.fuel),
+      state.memory.summaryLine(),
+    ],
+    memoryLedger: state.memory.ledger(),
+    memorySummary: state.memory.summaryLine(),
   };
   state.screen = 'debrief';
   if (result.completion >= 1) audio.fanfare();
@@ -392,7 +436,27 @@ function updateFlight(dt) {
   state.elapsed += dt;
   const axes = input.axes(dt);
   if (state.demo) applyDemoPilot(axes, dt);
-  const { events, wind } = stepFlight(plane, axes, sortie.weather, state.damage, state.effects, state.time, dt);
+  const difficulty = difficultyById(state.difficulty);
+  const { events, wind } = stepFlight(plane, axes, state.weather || sortie.weather, state.damage, state.effects, state.time, dt,
+    { memory: state.memory, damageMul: difficulty.damageMul });
+  // Caldera Memory watches every thermal ridden and route flown.
+  for (const event of state.memory.observe(plane, dt, state.effects.freshSkyMul)) {
+    if (event.kind === 'fresh') {
+      state.career.marks += event.marks;
+      state.career.marksEarned += event.marks;
+      state.career.freshSkyBonuses = (state.career.freshSkyBonuses || 0) + 1;
+      say('✦ ' + event.text, '#7ee787', 3.6);
+      audio.objectiveDone();
+    } else {
+      say('⚠ ' + event.text, '#ffb347', 3.8);
+      audio.warning();
+    }
+  }
+  updatePlumeGates(dt);
+  if (state.rival.update(dt, plane)) {
+    state.career.rivalSightings = (state.career.rivalSightings || 0) + 1;
+    say('EMBER POST 2 crossing — Captain Vessa is working your sky', '#3ec6b8', 3.4);
+  }
   for (const event of events) {
     if (event === 'stall-start') say('STALL — nose down, power on', '#ff5a4a', 2.4);
     if (event === 'stall-recovered') {
@@ -463,6 +527,43 @@ function updateFlight(dt) {
   }
 }
 
+// Threading any of the 108 plume gates pays marks once per sortie and is a
+// route habit Caldera Memory records against that gate's mountain.
+function updatePlumeGates(dt) {
+  const plane = state.plane;
+  if (!plane || plane.onGround) return;
+  for (const gate of PLUME_GATES) {
+    if (state.gatesThisSortie.has(gate.id)) continue;
+    const dx = plane.x - gate.x;
+    const dy = plane.y - gate.y;
+    if (dx * dx + dy * dy > 240 * 240) continue;
+    const d = Math.hypot(dx, dy, plane.alt - gate.alt);
+    if (d < gate.radius) {
+      state.gatesThisSortie.add(gate.id);
+      state.gateMarks += SCORE.plumeGate;
+      state.career.rings += 1;
+      if (!state.career.gatesThreadedIds) state.career.gatesThreadedIds = [];
+      if (!state.career.gatesThreadedIds.includes(gate.id)) {
+        state.career.gatesThreadedIds.push(gate.id);
+        state.career.gatesThreaded = state.career.gatesThreadedIds.length;
+      }
+      const event = state.memory.noteGateThreaded(gate, state.effects.freshSkyMul);
+      audio.ringThreaded();
+      if (event && event.kind === 'fresh') {
+        state.career.marks += event.marks;
+        state.career.marksEarned += event.marks;
+        state.career.freshSkyBonuses = (state.career.freshSkyBonuses || 0) + 1;
+        say('✦ ' + gate.label + ' threaded (+' + SCORE.plumeGate + ') — ' + event.text, '#7ee787', 3.8);
+      } else if (event && event.kind === 'repeat') {
+        say('⚠ ' + gate.label + ' threaded — ' + event.text, '#ffb347', 3.8);
+      } else {
+        say('✓ ' + gate.label + ' threaded (+' + SCORE.plumeGate + ') — ' +
+          state.career.gatesThreaded + '/108 gates', '#ffd23e', 3);
+      }
+    }
+  }
+}
+
 function applyDemoPilot(axes, dt) {
   // Screenshot attract mode: a calm, competent pilot flying the cover shot.
   const plane = state.plane;
@@ -517,7 +618,18 @@ function handleButton(id) {
   audio.ensure();
   if (id.startsWith('sortie:')) {
     state.selectedSortie = Number(id.split(':')[1]);
-  } else if (id === 'briefing') state.screen = 'briefing';
+    state.mode = 'season';
+  } else if (id === 'cycle-mode') {
+    const i = MODES.findIndex((m) => m.id === state.mode);
+    state.mode = MODES[(i + 1) % MODES.length].id;
+    state.previewSortie = state.mode === 'season' ? null : sortieForMode(state.mode, state.endlessWave);
+  } else if (id === 'cycle-difficulty') {
+    const i = DIFFICULTIES.findIndex((d) => d.id === state.difficulty);
+    state.difficulty = DIFFICULTIES[(i + 1) % DIFFICULTIES.length].id;
+  } else if (id === 'briefing') {
+    state.previewSortie = state.mode === 'season' ? null : sortieForMode(state.mode, state.endlessWave);
+    state.screen = 'briefing';
+  }
   else if (id === 'hangar') { state.screen = 'hangar'; state.hangarMessage = ''; }
   else if (id === 'feats') state.screen = 'feats';
   else if (id === 'help') state.screen = 'help';
@@ -538,7 +650,12 @@ function handleButton(id) {
     state.effects = combineEffects(state.career.refitsOwned);
     saveCareer();
   } else if (id === 'next-sortie') {
-    state.selectedSortie = Math.min(SORTIES.length - 1, state.selectedSortie + 1);
+    if (state.mode === 'season') {
+      state.selectedSortie = Math.min(SORTIES.length - 1, state.selectedSortie + 1);
+      state.previewSortie = null;
+    } else {
+      state.previewSortie = sortieForMode(state.mode, state.endlessWave);
+    }
     state.screen = 'briefing';
   } else if (id === 'resume') state.paused = false;
   else if (id === 'restart-sortie') { state.paused = false; launchSortie(state.selectedSortie); }
@@ -548,10 +665,13 @@ function handleButton(id) {
 function drawFlight() {
   const plane = state.plane;
   const cam = makeCamera(plane, state.camera, input.lookYaw, input.lookPitch);
-  const horizon = drawSky(ctx, cam, state.time, clamp(state.elapsed / 900, 0, 0.6));
+  const horizon = drawSky(ctx, cam, state.time, clamp(state.elapsed / 900, 0, 0.6), state.sortie.light || 'dusk');
   drawTerrain(ctx, cam, horizon);
-  const wind = { wx: Math.sin(state.sortie.weather.windDir) * state.sortie.weather.windSpeed,
-    wy: Math.cos(state.sortie.weather.windDir) * state.sortie.weather.windSpeed };
+  drawLavaRivers(ctx, cam, state.time);
+  drawThermalColumns(ctx, cam, state.time);
+  const weatherNow = state.weather || state.sortie.weather;
+  const wind = { wx: Math.sin(weatherNow.windDir) * weatherNow.windSpeed,
+    wy: Math.cos(weatherNow.windDir) * weatherNow.windSpeed };
   drawStrips(ctx, cam, state.closedFieldIds, state.time);
   drawVillages(ctx, cam, state.time);
   drawEruptionFront(ctx, cam, state.front, state.time);
@@ -619,16 +739,22 @@ function drawFlight() {
     ctx.textAlign = 'center';
     ctx.fillText('WINCH ' + Math.round(state.winch.progress * 100) + '% — hold her steady', VIEW_W / 2, 170);
   }
-  drawAshPlumes(ctx, cam, wind, state.time, state.sortie.weather.ash);
+  drawPlumeGates(ctx, cam, state.career.gatesThreadedIds, state.time, state.effects.gateScanner);
+  drawAshPlumes(ctx, cam, wind, state.time, weatherNow.ash);
+  drawRivalAircraft(ctx, cam, state.rival, state.time, project, state.effects.rivalTransponder);
   if (state.camera === 'chase') {
     drawChaseAircraft(ctx, plane, state.damage, state.time, plane.buffet);
   } else {
     drawCockpitFrame(ctx, plane, state.time);
   }
   drawAshStreaks(ctx, plane.ash, state.time, plane.speed);
+  drawAshDrift(ctx, plane.ash, weatherNow.windSpeed, state.time, plane.speed);
   drawTopHud(ctx, plane, state.sortie, objective, state.objectiveIndex, state.elapsed, state.career.marks);
-  drawMinimap(ctx, plane, objective, state.front, state.closedFieldIds, state.effects, state.minimapLarge, state.time);
+  drawMinimap(ctx, plane, objective, state.front, state.closedFieldIds, state.effects, state.minimapLarge, state.time, state.rival);
   drawDamageDiagram(ctx, state.damage);
+  drawCalderaMemoryHud(ctx, state.memory, state.effects);
+  drawModeRibbon(ctx, modeById(state.mode).name, difficultyById(state.difficulty).name,
+    state.mode === 'endless' ? state.endlessWave : 0);
   drawObjectiveArrow(ctx, plane, objective);
   drawWarnings(ctx, plane, state.message, state.time);
   drawGaugePanel(ctx, plane, state.damage, state.effects, state.time);
@@ -650,16 +776,21 @@ function setupShot(shot) {
   buildTerrainGrid();
   if (shot === 'map') {
     state.screen = 'map';
-    state.career.unlockedSortie = 11;
-    state.career.sortiesDone = 7;
-    state.career.marks = 1840;
-    state.selectedSortie = 5;
+    state.career.unlockedSortie = 17;
+    state.career.sortiesDone = 11;
+    state.career.marks = 2840;
+    state.career.featsEarned = ['first-greaser', 'ring-10', 'fresh-sky-1', 'gates-12'];
+    state.career.gatesThreaded = 37;
+    state.selectedSortie = 16; // The Caldera Memory Trial
+    state.mode = 'season';
+    state.difficulty = 'ash-runner';
     return;
   }
   if (shot === 'hangar') {
     state.screen = 'hangar';
-    state.career.marks = 2210;
-    state.career.refitsOwned = ['ash-filters', 'thermal-scanner', 'reinforced-pontoons', 'big-pod-bay'];
+    state.career.marks = 3210;
+    state.career.refitsOwned = ['ash-filters', 'thermal-scanner', 'reinforced-pontoons', 'big-pod-bay',
+      'memory-ledger', 'plume-gate-radar', 'rival-transponder'];
     state.effects = combineEffects(state.career.refitsOwned);
     state.damage.wingL = 78;
     state.damage.engine = 86;
@@ -685,6 +816,21 @@ function setupShot(shot) {
         heat: 62 + Math.sin(t / 40) * 18,
       });
     }
+    // Seed a lived-in Caldera Memory so the ledger tells the story.
+    const seedMemory = {
+      'Mount Sari': { visits: 3, thermalUses: 2, routeUses: 4, repeats: 1, freshSky: 2, familiarity: 0.18, lastSector: 2 },
+      'Mount Tembu': { visits: 4, thermalUses: 3, routeUses: 5, repeats: 2, freshSky: 1, familiarity: 0.34, lastSector: 5 },
+      'Mount Kaldera': { visits: 6, thermalUses: 7, routeUses: 9, repeats: 5, freshSky: 2, familiarity: 0.68, lastSector: 0 },
+      'Mount Roko': { visits: 3, thermalUses: 2, routeUses: 4, repeats: 0, freshSky: 3, familiarity: 0.12, lastSector: 2 },
+      'Mount Wena': { visits: 4, thermalUses: 4, routeUses: 6, repeats: 3, freshSky: 2, familiarity: 0.47, lastSector: 4 },
+      'Mount Palu': { visits: 2, thermalUses: 1, routeUses: 3, repeats: 0, freshSky: 1, familiarity: 0.08, lastSector: 6 },
+      'Mount Nira': { visits: 2, thermalUses: 2, routeUses: 3, repeats: 1, freshSky: 1, familiarity: 0.22, lastSector: 1 },
+    };
+    state.memory = new CalderaMemory(seedMemory);
+    state.memory.freshSkyCount = 3;
+    state.memory.freshSkyMarks = 135;
+    state.memory.repeatWarnings = 2;
+    state.gateMarks = 180;
     state.recorder.maxAlt = 2140;
     state.recorder.maxSpeed = 71;
     state.recorder.ashSeconds = 96;
@@ -707,8 +853,26 @@ function setupShot(shot) {
   plane.fuel = 286;
   plane.engineHeat = 74;
   state.elapsed = 128;
-  state.career.marks = 1840;
-  state.message = null;
+  state.career.marks = 2840;
+  state.career.gatesThreaded = 37;
+  state.career.gatesThreadedIds = PLUME_GATES.slice(0, 37).map((g) => g.id);
+  state.effects = combineEffects(['ash-filters', 'thermal-scanner', 'memory-ledger', 'plume-gate-radar', 'rival-transponder']);
+  // Kaldera has learned this pilot's line; the HUD panel says so.
+  state.memory = new CalderaMemory({
+    'Mount Kaldera': { visits: 6, thermalUses: 7, routeUses: 9, repeats: 5, freshSky: 2, familiarity: 0.62, lastSector: 0, lastThermalId: 'kaldera-thermal-1', streak: 2 },
+    'Mount Wena': { visits: 4, thermalUses: 4, routeUses: 6, repeats: 3, freshSky: 2, familiarity: 0.47, lastSector: 4 },
+  });
+  state.memory.freshSkyCount = 2;
+  state.memory.freshSkyMarks = 90;
+  state.memory.observe(plane, 0.016, 1.5);
+  // Captain Vessa crossing ahead, plume gates and lava rivers in frame.
+  state.rival.placeAheadOf(plane, 950);
+  state.rival.announced = true; // keep the fresh-sky banner in the cover shot
+  state.message = {
+    text: '✦ Fresh sky over Mount Kaldera — new route, +68 ember marks',
+    colour: '#7ee787',
+    until: state.time + 999,
+  };
 }
 
 let lastTs = 0;

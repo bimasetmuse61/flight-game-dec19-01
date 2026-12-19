@@ -1,4 +1,6 @@
-// EMBERLINE entry program (Node 22, standard library only).
+// EMBERLINE: every volcano remembers your line — repeat a thermal or route and its ash thickens and its plume leans across you, vary the route for fresh-sky marks — 18 sorties, 24 refits, 36 feats, 108 plume gates, 28 thermal columns, 8 airfields, 7 volcanoes, 4 modes, 3 difficulties
+//
+// Entry program (Node 22, standard library only).
 //
 // The game itself is the static site under game/ — canvas flight over a
 // volcanic island chain, no build step, no network. This program hands it in:

@@ -98,6 +98,8 @@ export const SCORE = {
   divertSafe: 150,
   pushThrough: 300,
   featBonus: 100,
+  freshSky: 45,       // Caldera Memory: a route the mountain has not learned
+  plumeGate: 60,      // threading one of the 108 plume gates
 };
 
 // Camera. Chase sits behind and above the tail; cockpit sits at the pilot's eyes
@@ -124,6 +126,7 @@ export const KEYS_HELP = [
   ['P or Esc', 'pause'],
   ['R', 'restart sortie'],
   ['Mouse', 'click buttons; drag in flight to look around'],
+  ['Menu', 'mode + difficulty buttons on the season map'],
 ];
 
 export function clamp(v, lo, hi) {

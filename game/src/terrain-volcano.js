@@ -1,5 +1,6 @@
-// The Caldera Chain: seven volcanoes strung across a teal lagoon, crater-rim
-// strips, pontoon moorings, ash villages and lava seams. Height and colour are
+// The Caldera Chain: seven volcanoes strung across a teal lagoon, 8 airfields
+// (crater-rim strips and lagoon pontoons), 8 ash villages, 28 named thermal
+// columns, 108 plume gates and glowing lava rivers. Height and colour are
 // pure functions of position — the renderer, the flight model and the minimap
 // all read the same ground, so what you see is exactly what you can hit.
 
@@ -52,6 +53,86 @@ export const VILLAGES = [
 export function villageById(id) {
   return VILLAGES.find((v) => v.id === id) || VILLAGES[0];
 }
+
+// 28 thermal columns — four named columns per volcano (crater heart, sun-baked
+// east flank, lava-field south, lagoon-edge west). These are the actual lift
+// sources thermalLift() sums, the columns the scanner paints, and the habits
+// Caldera Memory learns: ride the same column twice and its mountain notices.
+const THERMAL_FLANKS = [
+  { suffix: 'Crater Heart', angle: 0.4, dist: 0.12, strength: 1.0 },
+  { suffix: 'East Flank', angle: 1.65, dist: 0.52, strength: 0.72 },
+  { suffix: 'Lava Field', angle: 3.3, dist: 0.62, strength: 0.85 },
+  { suffix: 'Lagoon Edge', angle: 5.0, dist: 0.78, strength: 0.55 },
+];
+export const THERMAL_COLUMNS = VOLCANOES.flatMap((v) =>
+  THERMAL_FLANKS.map((flank, i) => ({
+    id: v.name.replace('Mount ', '').toLowerCase() + '-thermal-' + (i + 1),
+    name: v.name.replace('Mount ', '') + ' ' + flank.suffix + ' Thermal',
+    volcano: v.name,
+    x: Math.round(v.x + Math.sin(flank.angle + v.x * 0.0001) * v.radius * flank.dist),
+    y: Math.round(v.y + Math.cos(flank.angle + v.x * 0.0001) * v.radius * flank.dist),
+    radius: 460 + v.activity * 340,
+    strength: (3.4 + v.activity * 6.2) * flank.strength,
+    ceiling: v.height + 1450 + v.activity * 850,
+  })),
+);
+
+// 108 plume gates: twelve around each volcano's plume (84) plus twenty-four
+// lagoon gates strung between the islands. Threading one pays marks and is a
+// route habit Caldera Memory records per mountain — the same sector twice
+// thickens that volcano's ash; a fresh sector pays fresh-sky marks.
+export const PLUME_GATES = (() => {
+  const gates = [];
+  for (const v of VOLCANOES) {
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + v.x * 0.00007;
+      const r = v.radius * (0.42 + (i % 3) * 0.17);
+      gates.push({
+        id: 'gate-' + gates.length,
+        volcano: v.name,
+        sector: i % 8,
+        x: Math.round(v.x + Math.sin(a) * r),
+        y: Math.round(v.y + Math.cos(a) * r),
+        alt: Math.round(v.height + 320 + (i % 4) * 260),
+        radius: 115,
+        label: v.name.replace('Mount ', '') + ' plume gate ' + (i + 1),
+      });
+    }
+  }
+  for (let i = 0; i < 24; i++) {
+    const t = i / 23;
+    const x = Math.round(-6800 + t * 15200 + Math.sin(i * 1.7) * 900);
+    const y = Math.round(6200 - t * 13800 + Math.cos(i * 2.3) * 800);
+    const nearest = VOLCANOES.reduce((best, v) =>
+      Math.hypot(x - v.x, y - v.y) < Math.hypot(x - best.x, y - best.y) ? v : best, VOLCANOES[0]);
+    gates.push({
+      id: 'gate-' + gates.length,
+      volcano: nearest.name,
+      sector: i % 8,
+      x, y,
+      alt: 620 + (i % 5) * 190,
+      radius: 125,
+      label: 'Lagoon plume gate ' + (i + 1),
+    });
+  }
+  return gates;
+})();
+
+// Lava rivers: two glowing flow lines per active volcano, crater to shore,
+// following deterministic gully paths. The renderer strokes them with a hot
+// core over a cooling crust; photo sorties are briefed over these seams.
+export const LAVA_RIVERS = VOLCANOES.filter((v) => v.activity >= 0.35).flatMap((v) =>
+  [0.9, 3.6].map((baseAngle, river) => {
+    const points = [];
+    for (let i = 0; i <= 14; i++) {
+      const t = i / 14;
+      const a = baseAngle + v.x * 0.0001 + Math.sin(t * 5.2 + river * 2.1) * 0.22;
+      const r = v.radius * (0.1 + t * 0.82);
+      points.push({ x: Math.round(v.x + Math.sin(a) * r), y: Math.round(v.y + Math.cos(a) * r), t });
+    }
+    return { volcano: v.name, activity: v.activity, points };
+  }),
+);
 
 // Height of the ground at a world position. Volcano cones with crater bowls,
 // ridged basalt spines between them, and a lagoon floor that shallows near shore.
@@ -180,23 +261,20 @@ function rgbToHex(c) {
   return '#' + m.slice(0, 3).map((n) => Number(n).toString(16).padStart(2, '0')).join('');
 }
 
-// Thermal columns rise off lava fields and sun-baked ash. Returns lift in m/s
-// at a position and altitude; the flight model adds it to vertical speed and
-// the HUD's thermal scanner (a refit) paints the strongest ones.
+// Thermal lift from the 28 named columns: Gaussian cores with ceilings, plus
+// weak evening thermals over dark ash aprons. The flight model adds this to
+// vertical speed; Caldera Memory scales it down when a column is milked.
 export function thermalLift(x, y, alt) {
   let lift = 0;
-  for (const v of VOLCANOES) {
-    const dx = x - v.x;
-    const dy = y - v.y;
-    const d = Math.sqrt(dx * dx + dy * dy);
-    const radius = 520 + v.activity * 420;
-    if (d > radius * 1.6) continue;
-    const core = Math.exp(-(d * d) / (radius * radius));
-    const ceiling = v.height + 1500 + v.activity * 900;
-    const fade = clamp(1 - Math.max(0, alt - ceiling) / 700, 0, 1);
-    lift += core * fade * (3.2 + v.activity * 6.4);
+  for (const c of THERMAL_COLUMNS) {
+    const dx = x - c.x;
+    const dy = y - c.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > c.radius * c.radius * 2.6) continue;
+    const core = Math.exp(-d2 / (c.radius * c.radius));
+    const fade = clamp(1 - Math.max(0, alt - c.ceiling) / 700, 0, 1);
+    lift += core * fade * c.strength;
   }
-  // Weak evening thermals over dark ash aprons.
   const h = terrainHeight(x, y);
   if (h > 60 && h < 700) {
     const n = valueNoise(x * 0.0004, y * 0.0004, STREAMS.weather);

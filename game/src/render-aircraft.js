@@ -2,7 +2,8 @@
 // view — high wing, twin nacelles with blurred prop discs, pontoons, rescue
 // orange cheatline, lit cabin windows, nav lights — and the cockpit frame with
 // its glareshield when the pilot sits inside. Damage shows: a bent wing droops,
-// a sick engine trails smoke, crushed pontoons hang crooked.
+// a sick engine trails smoke, crushed pontoons hang crooked. Captain Vessa's
+// Ember Post rival is drawn here too, teal-and-cream against your orange.
 
 import { VIEW_W, VIEW_H, clamp } from './config.js';
 
@@ -417,6 +418,93 @@ export function drawAshStreaks(ctx, ash, time, speed) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   ctx.restore();
+}
+
+
+// Captain Vessa Marr's rival ash-runner, projected in the world: teal wing,
+// cream fuselage, blinking beacon, callsign label when she is close. She
+// flies her own circuit (game-modes.js) and crosses your sky uninvited.
+export function drawRivalAircraft(ctx, cam, rival, time, project, transponder) {
+  if (!rival) return;
+  const p = project(cam, rival.x, rival.y, rival.alt);
+  if (!p || p.dist > 9000) return;
+  const s = clamp(p.scale * 30, 3, 120);
+  // Relative bearing decides the silhouette: side view crossing, rear view away.
+  let rel = rival.heading - cam.heading;
+  while (rel > Math.PI) rel -= Math.PI * 2;
+  while (rel < -Math.PI) rel += Math.PI * 2;
+  const side = Math.abs(Math.sin(rel));
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(-rival.bank * 0.7);
+  // Wing.
+  ctx.fillStyle = '#14666e';
+  ctx.beginPath();
+  ctx.moveTo(-s * (0.55 + side * 0.75), 0);
+  ctx.lineTo(-s * 0.18, -s * 0.14);
+  ctx.lineTo(s * 0.18, -s * 0.14);
+  ctx.lineTo(s * (0.55 + side * 0.75), 0);
+  ctx.lineTo(s * 0.3, s * 0.12);
+  ctx.lineTo(-s * 0.3, s * 0.12);
+  ctx.closePath();
+  ctx.fill();
+  // Fuselage, nose toward her heading's screen direction.
+  const nose = Math.sin(rel) >= 0 ? 1 : -1;
+  ctx.fillStyle = '#f2e3c8';
+  ctx.beginPath();
+  ctx.ellipse(nose * s * side * 0.34, -s * 0.02, s * (0.2 + side * 0.5), s * 0.17, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#c22e12';
+  ctx.fillRect(-s * (0.2 + side * 0.5), -s * 0.05, s * (0.4 + side * 1.0), s * 0.07);
+  // Twin nacelles + prop discs.
+  for (const sideSign of [-1, 1]) {
+    const nx = sideSign * s * (0.34 + side * 0.3);
+    ctx.fillStyle = '#2a3238';
+    ctx.beginPath();
+    ctx.ellipse(nx, s * 0.03, s * 0.11, s * 0.15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(240,230,210,0.5)';
+    ctx.lineWidth = Math.max(1, s * 0.03);
+    ctx.beginPath();
+    ctx.ellipse(nx, s * 0.03, s * 0.2, s * 0.2, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // Tail + blinking beacon.
+  ctx.fillStyle = '#14666e';
+  ctx.beginPath();
+  ctx.moveTo(-nose * s * side * 0.62, -s * 0.04);
+  ctx.lineTo(-nose * s * side * 0.85, -s * 0.34);
+  ctx.lineTo(-nose * s * side * 0.5, -s * 0.3);
+  ctx.closePath();
+  ctx.fill();
+  if (Math.sin(time * 5.2) > 0.2) {
+    ctx.fillStyle = '#ff5a4a';
+    ctx.shadowColor = 'rgba(255,90,74,0.9)';
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.arc(0, -s * 0.22, Math.max(1.6, s * 0.06), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+  ctx.restore();
+  if (p.dist < 4200 || transponder) {
+    ctx.save();
+    ctx.font = '700 13px Georgia, serif';
+    const label = rival.callsign + ' · ' + rival.name;
+    const w = ctx.measureText(label).width + 16;
+    ctx.fillStyle = 'rgba(16,34,38,0.85)';
+    ctx.strokeStyle = 'rgba(62,198,184,0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.rect(p.x - w / 2, p.y - s - 34, w, 23);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#b8fff4';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, p.x, p.y - s - 22);
+    ctx.restore();
+  }
 }
 
 export function clamp01(v) {

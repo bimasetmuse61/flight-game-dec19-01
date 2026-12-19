@@ -1,7 +1,10 @@
 // The flight model. Throttle and turn discipline are the game: speed bleeds in
 // a climb and builds in a dive, bank turns you but costs lift, flaps slow the
-// stall but drag, ash shakes and chokes, lava thermals hand back altitude to
-// pilots who notice them, and crosswind gusts shove you off the strip line.
+// stall but drag, ash shakes and chokes, the 28 lava thermal columns hand
+// back altitude to pilots who notice them, and crosswind gusts shove you off
+// the strip line. Caldera Memory bends the air here: a mountain that knows
+// your habits thickens its ash, leans its plume across your old line and lets
+// its milked thermals go stale. Difficulty scales the damage surfaces take.
 // State is one plain object; stepFlight advances it and reports what happened.
 
 import { PLANE, clamp, wrapAngle } from './config.js';
@@ -74,7 +77,10 @@ export function stallSpeedFor(plane, damage, effects) {
 
 // Advance the plane one step. `input` carries stick, rudder and throttle
 // intent; `events` collects strings the HUD and recorder react to.
-export function stepFlight(plane, input, weather, damage, effects, time, dt) {
+export function stepFlight(plane, input, weather, damage, effects, time, dt, env) {
+  const memory = env && env.memory ? env.memory : null;
+  const damageMul = env && env.damageMul ? env.damageMul : 1;
+  const mem = memory ? memory.modifiersAt(plane.x, plane.y) : null;
   const events = [];
   const handling = handlingEffects(damage, effects);
   const wind = windAt(plane, weather, time);
@@ -89,17 +95,25 @@ export function stepFlight(plane, input, weather, damage, effects, time, dt) {
   plane.fuel = Math.max(0, plane.fuel - dt * (0.08 + plane.throttle * 0.85) * effects.fuelBurnMul);
 
   // Engine heat: full power in a slow climb cooks her; ash chokes cooling.
-  const ashNow = ashDensity(plane.x, plane.y, plane.alt, wind.wx * 0.06, wind.wy * 0.06, time) * weather.ash;
+  // Caldera Memory: sample the plume where the mountain has leaned it, then
+  // thicken the ash by how well it knows your habits.
+  const ashSampleX = plane.x + (mem ? mem.shiftX : 0);
+  const ashSampleY = plane.y + (mem ? mem.shiftY : 0);
+  const ashNow = clamp(
+    ashDensity(ashSampleX, ashSampleY, plane.alt, wind.wx * 0.06, wind.wy * 0.06, time) *
+      weather.ash * (mem ? mem.ashMul : 1),
+    0, 1.4,
+  );
   plane.ash = ashNow;
   const heatIn = power * (plane.speed < 40 ? 2.6 : 1.32) * handling.heatMul * (1 + ashNow * 0.8);
   const heatOut = (1.05 + plane.speed * 0.017) * effects.coolingMul;
   plane.engineHeat = clamp(plane.engineHeat + (heatIn - heatOut) * dt * 1.15, 18, 118);
   if (plane.engineHeat > 100) {
-    damageSurface(damage, 'engine', dt * 1.4, 'overheated in the climb', time);
+    damageSurface(damage, 'engine', dt * 1.4 * damageMul, 'overheated in the climb', time);
     if (Math.random() < dt * 0.5) events.push('engine-overheat');
   }
   if (ashNow > 0.35) {
-    damageSurface(damage, 'engine', dt * ashNow * 0.55 * effects.ashWearMul, 'ash grit in the intakes', time);
+    damageSurface(damage, 'engine', dt * ashNow * 0.55 * effects.ashWearMul * damageMul, 'ash grit in the intakes', time);
   }
 
   // --- Attitude ------------------------------------------------------------
@@ -156,10 +170,11 @@ export function stepFlight(plane, input, weather, damage, effects, time, dt) {
   plane.heading = wrapAngle(plane.heading + clamp(turnRate, -PLANE.turnRateMax * 1.5, PLANE.turnRateMax * 1.5) * dt);
   plane.gLoad = plane.onGround ? 1 : 1 / Math.max(0.4, Math.cos(plane.bank));
 
-  const thermal = plane.onGround ? 0 : thermalLift(plane.x, plane.y, plane.alt);
+  // A milked thermal goes stale: memory scales the columns' lift down.
+  const thermal = plane.onGround ? 0 : thermalLift(plane.x, plane.y, plane.alt) * (mem ? mem.thermalMul : 1);
   plane.thermal = thermal;
   let climb = Math.sin(plane.pitch) * plane.speed * handling.liftMul;
-  climb += (power - 0.52) * 4.6 * clamp(plane.speed / 55, 0, 1.2);
+  climb += (power - 0.52) * 4.6 * clamp(plane.speed / 55, 0, 1.2) * (effects.climbMul || 1);
   climb += thermal;
   if (plane.stalled) climb -= 11 + (stallSpeed - plane.speed) * 0.7;
   if (plane.spinning) climb -= 16;
@@ -169,8 +184,8 @@ export function stepFlight(plane, input, weather, damage, effects, time, dt) {
     climb += kick;
     plane.bank += Math.sin(time * 4.7) * ashNow * dt * 0.55;
     if (ashNow > 0.72) {
-      damageSurface(damage, 'wingL', dt * 0.35 / effects.wingToughMul, 'ash turbulence', time);
-      damageSurface(damage, 'wingR', dt * 0.35 / effects.wingToughMul, 'ash turbulence', time);
+      damageSurface(damage, 'wingL', (dt * 0.35 * damageMul) / effects.wingToughMul, 'ash turbulence', time);
+      damageSurface(damage, 'wingR', (dt * 0.35 * damageMul) / effects.wingToughMul, 'ash turbulence', time);
     }
   }
   plane.verticalSpeed += (climb - plane.verticalSpeed) * Math.min(1, dt * 2.2);
@@ -185,7 +200,7 @@ export function stepFlight(plane, input, weather, damage, effects, time, dt) {
 
   // Overspeed: surfaces complain, then bend.
   if (plane.speed > PLANE.neverExceed && !plane.onGround) {
-    damageSurface(damage, 'flaps', dt * 2.2, 'overspeed flutter', time);
+    damageSurface(damage, 'flaps', dt * 2.2 * damageMul, 'overspeed flutter', time);
     if (Math.random() < dt) events.push('overspeed');
   }
 

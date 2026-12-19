@@ -47,7 +47,7 @@ export class FlightRecorder {
 }
 
 // Score a finished sortie into marks and a one-line verdict.
-export function scoreSortie({ objectivesDone, objectivesTotal, landing, elapsed, parTime, damage, diverted, pushed, timed }) {
+export function scoreSortie({ objectivesDone, objectivesTotal, landing, elapsed, parTime, damage, diverted, pushed, timed, freshSkyMarks, gateMarks, scoreMul }) {
   const lines = [];
   let marks = 0;
   const completion = objectivesTotal ? objectivesDone / objectivesTotal : 0;
@@ -80,6 +80,19 @@ export function scoreSortie({ objectivesDone, objectivesTotal, landing, elapsed,
     const penalty = -Math.round((55 - health) * 3);
     marks += penalty;
     lines.push(['Airframe abuse', penalty]);
+  }
+  if (freshSkyMarks) {
+    marks += freshSkyMarks;
+    lines.push(['Caldera Memory fresh-sky bonuses', freshSkyMarks]);
+  }
+  if (gateMarks) {
+    marks += gateMarks;
+    lines.push(['Plume gates threaded', gateMarks]);
+  }
+  if (scoreMul && scoreMul !== 1) {
+    const scaled = Math.round(marks * scoreMul);
+    lines.push(['Difficulty multiplier ×' + scoreMul, scaled - marks]);
+    marks = scaled;
   }
   marks = Math.max(0, marks);
   let verdict;

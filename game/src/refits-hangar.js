@@ -1,6 +1,7 @@
-// The refit hangar and the pilot's career. Eighteen refits bought with ember
-// marks between sorties, twenty feats pinned to the hangar wall, and a career
-// log that remembers every landing you greased and every wing you bent.
+// The refit hangar and the pilot's career. Twenty-four refits bought with ember
+// marks between sorties, thirty-six feats pinned to the hangar wall, and a
+// career log that remembers every landing you greased, every wing you bent,
+// and — via Caldera Memory — every habit the mountains have learned.
 // Effects are multipliers the flight model reads; nothing here is decorative.
 
 export const REFITS = [
@@ -22,6 +23,12 @@ export const REFITS = [
   { id: 'night-gauges', name: 'Brightened Gauges', cost: 180, slot: 'avionics', blurb: 'Amber dials you can read through ash-dimmed dusk.', effects: { brightGauges: 1 } },
   { id: 'cargo-nets', name: 'Cargo Nets + Trim', cost: 210, slot: 'cargo', blurb: 'Loads stay put; the plane trims itself after a drop.', effects: { trimAfterDrop: 1 } },
   { id: 'rescue-hoist-light', name: 'Hoist Searchlight', cost: 250, slot: 'avionics', blurb: 'A beam under the belly. Winch targets glow through the murk.', effects: { hoistLight: 1 } },
+  { id: 'memory-ledger', name: 'Caldera Memory Ledger', cost: 310, slot: 'avionics', blurb: 'Every habit each mountain learned, bound. Fresh-sky pays half again.', effects: { freshSkyMul: 1.5, memoryLedger: 1 } },
+  { id: 'plume-gate-radar', name: 'Plume-Gate Radar', cost: 290, slot: 'avionics', blurb: 'All 108 plume gates at twice the range, before sectors are learned.', effects: { gateScanner: 1 } },
+  { id: 'lava-proof-skin', name: 'Lava-Proof Skin', cost: 370, slot: 'wing', blurb: 'Ceramic belly and leading edges. Ash wears her far slower.', effects: { ashWearMul: 0.65, wingToughMul: 1.25 } },
+  { id: 'rival-transponder', name: 'Ember Post Transponder', cost: 190, slot: 'avionics', blurb: 'Captain Vessa on your minimap, always. Know whose thermal you steal.', effects: { rivalTransponder: 1 } },
+  { id: 'dawn-lamps', name: 'Dawn Landing Lamps', cost: 210, slot: 'gear', blurb: 'Twin beams for dawn and dusk strips. Edge lights read from twice as far.', effects: { landingLamps: 1, brightGauges: 1 } },
+  { id: 'feather-props', name: 'Feathering Props', cost: 400, slot: 'engine', blurb: 'Props that bite thin ash air. Climb rate up, stall recovery kinder.', effects: { climbMul: 1.18, powerMul: 1.04 } },
 ];
 
 export function refitById(id) {
@@ -49,6 +56,12 @@ export function combineEffects(ownedIds) {
     brightGauges: 0,
     trimAfterDrop: 0,
     hoistLight: 0,
+    freshSkyMul: 1,
+    memoryLedger: 0,
+    gateScanner: 0,
+    rivalTransponder: 0,
+    landingLamps: 0,
+    climbMul: 1,
   };
   for (const id of ownedIds) {
     const refit = refitById(id);
@@ -61,7 +74,7 @@ export function combineEffects(ownedIds) {
   return fx;
 }
 
-// Twenty feats. Each checks the career + last sortie and pays ember marks once.
+// Thirty-six feats. Each checks the career + last sortie and pays ember marks once.
 export const FEATS = [
   { id: 'first-greaser', name: 'First Greaser', blurb: 'Land so gently the pontoons barely sigh.', test: (c) => c.greasers >= 1 },
   { id: 'grease-x5', name: 'Silk Hands', blurb: 'Five greaser landings in a career.', test: (c) => c.greasers >= 5 },
@@ -78,11 +91,27 @@ export const FEATS = [
   { id: 'photo-eye', name: 'Survey Eye', blurb: 'Five steady photo passes.', test: (c) => c.photos >= 5 },
   { id: 'fuel-miser', name: 'Fuel Miser', blurb: 'Finish a sortie with 150 litres still aboard.', test: (c) => c.bestFuelRemaining >= 150 },
   { id: 'stall-recovery', name: 'Spin Doctor', blurb: 'Recover from a full stall and fly on.', test: (c) => c.stallRecoveries >= 1 },
-  { id: 'season-half', name: 'Half the Season', blurb: 'Complete six sorties.', test: (c) => c.sortiesDone >= 6 },
-  { id: 'season-full', name: 'Keeper of the Chain', blurb: 'Complete all twelve sorties.', test: (c) => c.sortiesDone >= 12 },
+  { id: 'season-half', name: 'Half the Season', blurb: 'Complete nine sorties.', test: (c) => c.sortiesDone >= 9 },
+  { id: 'season-full', name: 'Keeper of the Chain', blurb: 'Complete all eighteen sorties.', test: (c) => c.sortiesDone >= 18 },
   { id: 'unbent', name: 'Unbent', blurb: 'Finish three sorties with no surface damage.', test: (c) => c.cleanSorties >= 3 },
   { id: 'night-owl', name: 'Last Light', blurb: 'Land after the sun touches the lagoon.', test: (c) => c.duskLandings >= 1 },
   { id: 'marks-5000', name: 'Ember Baron', blurb: 'Earn 5,000 ember marks in a career.', test: (c) => c.marksEarned >= 5000 },
+  { id: 'fresh-sky-1', name: 'Fresh Sky', blurb: 'Earn a fresh-sky bonus by varying your route.', test: (c) => (c.freshSkyBonuses || 0) >= 1 },
+  { id: 'fresh-sky-10', name: 'Unpredictable', blurb: 'Ten fresh-sky bonuses. No mountain knows your line.', test: (c) => (c.freshSkyBonuses || 0) >= 10 },
+  { id: 'fresh-sky-25', name: 'The Mountain Forgets', blurb: 'Twenty-five fresh-sky bonuses in a career.', test: (c) => (c.freshSkyBonuses || 0) >= 25 },
+  { id: 'gates-12', name: 'Gate Threader', blurb: 'Thread twelve of the 108 plume gates.', test: (c) => (c.gatesThreaded || 0) >= 12 },
+  { id: 'gates-54', name: 'Half the Chain\u2019s Gates', blurb: 'Thread fifty-four plume gates.', test: (c) => (c.gatesThreaded || 0) >= 54 },
+  { id: 'gates-108', name: 'Every Gate on the Chain', blurb: 'Thread all 108 plume gates.', test: (c) => (c.gatesThreaded || 0) >= 108 },
+  { id: 'thermals-7', name: 'Seven Mountains\u2019 Air', blurb: 'Ride thermals over seven different volcanoes.', test: (c) => (c.thermalVolcanoes || 0) >= 7 },
+  { id: 'endless-3', name: 'Wave Rider', blurb: 'Survive Endless Eruption wave 3.', test: (c) => (c.endlessBestWave || 0) >= 3 },
+  { id: 'endless-6', name: 'Ash Cannot Have Her', blurb: 'Survive Endless Eruption wave 6.', test: (c) => (c.endlessBestWave || 0) >= 6 },
+  { id: 'trial-finish', name: 'Chain Sprinter', blurb: 'Finish the 12-gate Time Trial.', test: (c) => (c.timeTrialsDone || 0) >= 1 },
+  { id: 'trial-fast', name: 'Faster Than Vessa', blurb: 'Beat 6:30 on the Time Trial course.', test: (c) => (c.bestTrialSeconds || 9999) <= 390 },
+  { id: 'free-flight-hour', name: 'Dawn Wanderer', blurb: 'Thirty minutes of Free Flight over the chain.', test: (c) => (c.freeFlightSeconds || 0) >= 1800 },
+  { id: 'rival-sightings', name: 'Ember Post Rival', blurb: 'Cross paths with Captain Vessa five times.', test: (c) => (c.rivalSightings || 0) >= 5 },
+  { id: 'dawn-landings', name: 'First Light Pilot', blurb: 'Land at dawn three times.', test: (c) => (c.dawnLandings || 0) >= 3 },
+  { id: 'wrath-sortie', name: 'Caldera Wrath Survivor', blurb: 'Finish a sortie on Caldera Wrath difficulty.', test: (c) => (c.wrathSorties || 0) >= 1 },
+  { id: 'refits-12', name: 'Hangar Queen', blurb: 'Fit twelve of the 24 refits.', test: (c) => c.refitsOwned.length >= 12 },
 ];
 
 export function freshCareer() {
@@ -110,6 +139,18 @@ export function freshCareer() {
     cleanSorties: 0,
     duskLandings: 0,
     flightSeconds: 0,
+    freshSkyBonuses: 0,
+    gatesThreaded: 0,
+    gatesThreadedIds: [],
+    thermalVolcanoes: 0,
+    endlessBestWave: 0,
+    timeTrialsDone: 0,
+    bestTrialSeconds: 9999,
+    freeFlightSeconds: 0,
+    rivalSightings: 0,
+    dawnLandings: 0,
+    wrathSorties: 0,
+    calderaMemory: null,
     log: [],
     featsEarned: [],
     refitsOwned: [],
@@ -135,8 +176,8 @@ export function awardFeats(career) {
 
 export function careerRank(career) {
   const done = career.sortiesDone;
-  if (done >= 12) return 'Keeper of the Caldera Chain';
-  if (done >= 9) return 'Senior Ash-Runner';
+  if (done >= 18) return 'Keeper of the Caldera Chain';
+  if (done >= 12) return 'Senior Ash-Runner';
   if (done >= 6) return 'Ash-Runner';
   if (done >= 3) return 'Rescue Pilot';
   if (done >= 1) return 'Lagoon Pilot';

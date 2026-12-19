@@ -1,10 +1,12 @@
 // Instruments. A seven-gauge lit panel — airspeed, altitude, heading, vertical
 // speed, fuel, engine heat, ash density — plus the always-on HUD trio
 // (altitude, speed, heading), the objective banner, the chain minimap with
-// fields and eruption front, and the per-surface damage diagram.
+// fields, eruption front, thermal columns and Captain Vessa, the per-surface
+// damage diagram, and the Caldera Memory panel: which mountain is watching
+// you, how well it knows your line, and what fresh sky is paying.
 
 import { VIEW_W, VIEW_H, PALETTE, WORLD_HALF, clamp, headingDeg, compassPoint, formatClock } from './config.js';
-import { FIELDS, VOLCANOES } from './terrain-volcano.js';
+import { FIELDS, VOLCANOES, THERMAL_COLUMNS } from './terrain-volcano.js';
 import { SURFACES, surfaceStatus } from './damage-surfaces.js';
 import { getMinimapCanvas } from './render-terrain.js';
 import { roundRect } from './input-controls.js';
@@ -241,7 +243,7 @@ function drawGauge(ctx, cx, cy, r, g, bright, time) {
 }
 
 // Minimap: the whole chain, fields, villages' volcanoes, front, objective, you.
-export function drawMinimap(ctx, plane, objective, front, closedFieldIds, effects, large, time) {
+export function drawMinimap(ctx, plane, objective, front, closedFieldIds, effects, large, time, rival) {
   const size = large ? 330 : 196;
   const x0 = VIEW_W - size - 18;
   const y0 = 104;
@@ -258,16 +260,39 @@ export function drawMinimap(ctx, plane, objective, front, closedFieldIds, effect
     x0 + ((wx + WORLD_HALF) / (WORLD_HALF * 2)) * size,
     y0 + (1 - (wy + WORLD_HALF) / (WORLD_HALF * 2)) * size,
   ];
-  // Thermal scanner refit paints rising air.
+  // Thermal scanner refit paints all 28 thermal columns as rising air.
   if (effects.thermalScanner) {
-    for (const v of VOLCANOES) {
-      const [mx, my] = toMap(v.x, v.y);
-      ctx.strokeStyle = `rgba(126,231,135,${0.35 + 0.2 * Math.sin(time * 3 + v.x)})`;
-      ctx.lineWidth = 1.6;
+    for (const c of THERMAL_COLUMNS) {
+      const [mx, my] = toMap(c.x, c.y);
+      ctx.strokeStyle = `rgba(126,231,135,${0.4 + 0.25 * Math.sin(time * 3 + c.x * 0.01)})`;
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(mx, my, 7 + v.activity * 9, 0, Math.PI * 2);
+      ctx.arc(mx, my, 3 + c.strength * 0.55, 0, Math.PI * 2);
       ctx.stroke();
     }
+  }
+  // Captain Vessa, if the transponder refit is fitted (or she is close).
+  if (rival && (effects.rivalTransponder ||
+      Math.hypot(rival.x - plane.x, rival.y - plane.y) < 4200)) {
+    const [rx, ry] = toMap(rival.x, rival.y);
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.rotate(rival.heading);
+    ctx.fillStyle = '#3ec6b8';
+    ctx.strokeStyle = '#0b2a2e';
+    ctx.beginPath();
+    ctx.moveTo(0, -8);
+    ctx.lineTo(5, 6);
+    ctx.lineTo(0, 3);
+    ctx.lineTo(-5, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = '#b8fff4';
+    ctx.font = '700 10px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('VESSA', rx, ry - 12);
   }
   for (const f of FIELDS) {
     const [mx, my] = toMap(f.x, f.y);
@@ -347,6 +372,73 @@ export function drawDamageDiagram(ctx, damage) {
     ctx.font = '700 11px Georgia, serif';
     ctx.fillText(Math.round(health) + '', x0 + 154, y);
   });
+  ctx.restore();
+}
+
+
+// Caldera Memory panel, under the damage diagram: the nearest mountain, how
+// well it knows your habits, the ash penalty that buys, and fresh-sky pay.
+export function drawCalderaMemoryHud(ctx, memory, effects) {
+  if (!memory) return;
+  const hud = memory.hudState();
+  if (!hud) return;
+  const x0 = 18;
+  const y0 = 272;
+  const w = 292;
+  const h = 118;
+  ctx.save();
+  panel(ctx, x0, y0, w, h);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffb347';
+  ctx.font = '800 13px Georgia, serif';
+  ctx.fillText('CALDERA MEMORY', x0 + 12, y0 + 21);
+  ctx.fillStyle = PALETTE.hudText;
+  ctx.font = '700 15px Georgia, serif';
+  ctx.fillText(hud.name, x0 + 12, y0 + 42);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = PALETTE.hudDim;
+  ctx.font = '600 12px Georgia, serif';
+  ctx.fillText((hud.distance / 1000).toFixed(1) + ' km', x0 + w - 12, y0 + 42);
+  // Familiarity bar: green fresh sky -> amber learning -> red knows your line.
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(255,232,196,0.16)';
+  roundRect(ctx, x0 + 12, y0 + 52, w - 24, 12, 5);
+  ctx.fill();
+  const famColour = hud.familiarity > 0.55 ? '#ff5a4a' : hud.familiarity > 0.25 ? '#ffb347' : '#7ee787';
+  if (hud.familiarity > 0.02) {
+    ctx.fillStyle = famColour;
+    roundRect(ctx, x0 + 12, y0 + 52, (w - 24) * hud.familiarity, 12, 5);
+    ctx.fill();
+  }
+  ctx.fillStyle = PALETTE.hudText;
+  ctx.font = '600 12.5px Georgia, serif';
+  const exact = effects && effects.memoryLedger;
+  ctx.fillText(
+    exact || hud.familiarity > 0.05
+      ? 'knows your line ' + Math.round(hud.familiarity * 100) + '% · ash +' + hud.ashBonusPct + '% · stale ' + hud.thermalStalePct + '%'
+      : 'fresh sky — it has not learned you yet',
+    x0 + 12, y0 + 82,
+  );
+  ctx.fillStyle = '#7ee787';
+  ctx.font = '700 12.5px Georgia, serif';
+  ctx.fillText('fresh sky +' + hud.freshSkyMarks + ' marks (' + hud.freshSkyCount + ')', x0 + 12, y0 + 100);
+  ctx.fillStyle = PALETTE.hudDim;
+  ctx.font = 'italic 600 11.5px Georgia, serif';
+  ctx.fillText(hud.advice, x0 + 12, y0 + 114);
+  ctx.restore();
+}
+
+// Mode + difficulty ribbon under the top-right clock panel.
+export function drawModeRibbon(ctx, modeName, difficultyName, wave) {
+  ctx.save();
+  panel(ctx, VIEW_W - 252, 100, 234, 34);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffb347';
+  ctx.font = '800 13.5px Georgia, serif';
+  ctx.fillText(
+    (modeName + (wave ? ' · WAVE ' + wave : '') + '  ·  ' + difficultyName).toUpperCase(),
+    VIEW_W - 135, 122,
+  );
   ctx.restore();
 }
 
